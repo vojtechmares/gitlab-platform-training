@@ -55,11 +55,19 @@ terraform output -raw root_password        # the administrator's initial passwor
 Change that password after the first sign-in (the generated one stays in `terraform.tfstate`
 and in `/srv/gitlab/config/gitlab.rb` on the VM).
 
+> [!IMPORTANT]
+> **The deploy host is not usable for deployments right after `terraform apply`.** Its cloud-init creates the accounts and moves sshd
+> only; **Docker, Podman, Caddy, PostgreSQL, Java, .NET and PHP are installed by the `ansible` project of the `examples` group**, run from its
+> GitLab pipeline. That project is not in this repository: its source is a project on the lab itself (and, in the author's case, a local clone in
+> `~/work/training/gitlab-examples/ansible`). Destroying the lab destroys the project with it, so keep a clone. After a fresh build: sign in,
+> create the group with `../scripts/setup-examples-group.sh`, push the `ansible` source to `examples/ansible`, and run its pipeline.
+> Until then `../scripts/smoke-test.sh` reports "can use Docker" as failed, and the Chapter 7 deploy cannot work.
+
 ## Verify
 
 `../scripts/smoke-test.sh` checks the sign-in page, the registry endpoint, the HTTP to HTTPS redirect,
 Git over SSH on port 22, the moved host SSH port, that **you can log in** to each VM, and that the generated
-deploy key logs in as `deploy` and can use Docker. With `GITLAB_TOKEN` set to an administrator's personal
+deploy key logs in as `deploy` and can use Docker (**that last check needs the Ansible pipeline to have run once**, see the note above). With `GITLAB_TOKEN` set to an administrator's personal
 access token it also checks that a runner is online, that sign-up is off, and that the example pipelines
 pass CI Lint on the real server (a throwaway project is created and removed).
 
@@ -92,6 +100,29 @@ pass CI Lint on the real server (a throwaway project is created and removed).
 - **Deploy key.** Terraform generates an ED25519 key pair. The public half is installed for
   the `deploy` user on the deploy VM. The private half is for the CI/CD variable
   `SSH_PRIVATE_KEY` (Chapter 7, or `scripts/seed-training-data.sh`).
+
+## The deploy host and the `examples` group
+
+The deploy host runs **Rocky Linux 10** (`deploy_image`), because the client runs Red Hat family systems; the other two VMs stay on Debian.
+
+- **Cloud-init does very little.** It creates the accounts `deploy` (pipelines, key-only) and `ansible` (full sudo, its own key, `terraform output ansible_ssh_private_key`), moves sshd to `ssh_port` (with the SELinux port label) and installs Python. Docker, Podman, Java, .NET, PHP, Apache, PostgreSQL and Caddy are installed by the **`ansible`** project of the `examples` group, run from its pipeline.
+- **Names.** `*.<examples_subdomain>.<base_domain>` (default `*.examples.maresdemo.com`) is one wildcard A record to the deploy host. Every application exists twice: `<app>-staging` and `<app>-production`, for the host name, the systemd unit, the database and the directories. Caddy gets a Let's Encrypt certificate per name; ports 80 and 443 are open in the cloud firewall.
+- **SELinux stays enforcing.** Two things to know: systemd (PID 1) can read `EnvironmentFile=` from `etc_t` and `var_lib_t` but not from `/srv` (`var_t`), and Caddy from COPR runs confined as `httpd_t`, so its maintenance page is labelled `httpd_sys_content_t`. Both are handled by the Ansible project.
+- **Rocky's mirror list can pick a mirror that serves a few kB/s**, which stalls `dnf` for tens of minutes. cloud-init, the Ansible `common` role and the shared CI snippet therefore point the repositories at `dl.rockylinux.org`.
+- **The runner's default image** is `rockylinux/rockylinux:10` (the library image `rockylinux:10` does not exist). Jobs that need another image say so.
+
+**Reinstalling the deploy host** keeps its IP (a separate primary IP) and the deploy key: `terraform apply -replace='hcloud_server.deploy[0]'`. Afterwards run `ssh-keygen -R '[<ip>]:6022'`, refresh the `SSH_KNOWN_HOSTS` variable (`scripts/setup-examples-group.sh` does it) and run the `ansible` pipeline. A rebuild loses Caddy's certificates, and Let's Encrypt allows 5 duplicate certificates per week: set `LETSENCRYPT_STAGING=true` for the Ansible pipeline while experimenting.
+
+**The group** is created and configured with the GitLab CLI, and checked, by two scripts:
+
+```bash
+glab auth login --hostname gitlab.maresdemo.com            # once, as the administrator
+export SECRETS_FILE=~/gitlab-examples/.secrets.env          # database passwords; created when missing
+scripts/setup-examples-group.sh                              # group, projects, variables, tokens, schedule, environments, approvals
+scripts/verify-examples.sh                                   # pipelines, environments, HTTPS with verified certificates, units, approvals
+```
+
+Approvals, protected environments, code owner enforcement and custom project templates are Premium features and need the licence (above). One setting has no API in 19.5 and is done once in the UI: *Group > Settings > General > Custom project templates > `templates`*. The script says so when it is missing.
 
 ## Running a training on it
 
