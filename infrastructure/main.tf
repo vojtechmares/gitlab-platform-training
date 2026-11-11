@@ -21,6 +21,9 @@ locals {
   registry_fqdn = local.use_domain ? "registry.${var.base_domain}" : "registry.${local.dashed_ip}.${var.wildcard_dns_suffix}"
   gitlab_url    = "https://${local.gitlab_fqdn}"
 
+  # Parent name of the example applications' host names (<app>-<env>.<this>); see the wildcard record below.
+  examples_domain = local.use_domain ? "${var.examples_subdomain}.${var.base_domain}" : ""
+
   # Same value the runner VM will present and the GitLab VM will create (see
   # files/gitlab/bootstrap.rb). Revoked by the runner VM once the runner exists.
   bootstrap_token = random_password.bootstrap_token.result
@@ -50,6 +53,12 @@ resource "random_password" "bootstrap_token" {
 
 # Key pair the pipelines use to deploy (CI variable SSH_PRIVATE_KEY, see Chapter 7).
 resource "tls_private_key" "deploy" {
+  algorithm = "ED25519"
+}
+
+# Key pair of the "ansible" account on the deploy host (full sudo). Separate from the deploy key on
+# purpose: the application pipelines must not be able to reconfigure the server.
+resource "tls_private_key" "ansible" {
   algorithm = "ED25519"
 }
 
@@ -188,6 +197,27 @@ resource "hcloud_firewall" "deploy" {
     source_ips  = var.app_cidrs
   }
   rule {
+    description = "Caddy: HTTP (Let's Encrypt HTTP-01 challenge and redirect to HTTPS)"
+    direction   = "in"
+    protocol    = "tcp"
+    port        = "80"
+    source_ips  = ["0.0.0.0/0", "::/0"]
+  }
+  rule {
+    description = "Caddy: HTTPS for the example applications"
+    direction   = "in"
+    protocol    = "tcp"
+    port        = "443"
+    source_ips  = ["0.0.0.0/0", "::/0"]
+  }
+  rule {
+    description = "Caddy: HTTP/3"
+    direction   = "in"
+    protocol    = "udp"
+    port        = "443"
+    source_ips  = ["0.0.0.0/0", "::/0"]
+  }
+  rule {
     description = "Ping"
     direction   = "in"
     protocol    = "icmp"
@@ -255,11 +285,11 @@ locals {
   })
 
   deploy_user_data = var.enable_deploy_host ? templatefile("${path.module}/cloud-init/deploy.yaml.tftpl", {
-    ssh_port              = var.ssh_port
-    deploy_public_key     = trimspace(tls_private_key.deploy.public_key_openssh)
-    script_move_sshd      = local.script_move_sshd
-    script_install_docker = local.script_install_docker
-    script_provision      = file("${path.module}/files/deploy/provision.sh")
+    ssh_port           = var.ssh_port
+    deploy_public_key  = trimspace(tls_private_key.deploy.public_key_openssh)
+    ansible_public_key = trimspace(tls_private_key.ansible.public_key_openssh)
+    script_move_sshd   = local.script_move_sshd
+    script_provision   = file("${path.module}/files/deploy/provision.sh")
   }) : ""
 }
 
@@ -325,7 +355,7 @@ resource "hcloud_server" "deploy" {
   count        = var.enable_deploy_host ? 1 : 0
   name         = "${var.name_prefix}-deploy"
   server_type  = var.deploy_server_type
-  image        = var.image
+  image        = var.deploy_image
   location     = var.location
   ssh_keys     = [local.admin_ssh_key_id]
   firewall_ids = [hcloud_firewall.deploy[0].id]
@@ -429,4 +459,18 @@ resource "cloudflare_dns_record" "registry" {
   ttl     = var.dns_ttl
   proxied = false # see the note on the gitlab record
   comment = "GitLab training (Terraform)"
+}
+
+# One wildcard record for every example application on the deploy host. Caddy there requests a
+# Let's Encrypt certificate per host name, so a new application needs no DNS change.
+resource "cloudflare_dns_record" "examples" {
+  count = var.cloudflare_zone != "" && var.enable_deploy_host ? 1 : 0
+
+  zone_id = data.cloudflare_zone.this[0].zone_id
+  name    = "*.${local.examples_domain}"
+  type    = "A"
+  content = local.deploy_ip
+  ttl     = var.dns_ttl
+  proxied = false # Caddy answers the ACME challenge itself
+  comment = "GitLab examples group, deploy host (Terraform)"
 }

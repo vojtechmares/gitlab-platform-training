@@ -1,24 +1,56 @@
 #cloud-config
-# Deploy host: a plain Docker host that pipelines deploy to over SSH. Rendered by Terraform.
-# Follow progress after boot:  tail -f /var/log/training-provision.log
+# Deploy host on Rocky Linux. Rendered by Terraform. Follow progress after boot:
+#   tail -f /var/log/training-provision.log
+#
+# cloud-init only does what Ansible cannot do for itself: it creates the two accounts, moves sshd off
+# port 22 (with the SELinux label) and installs Python. Everything else (Docker, Podman, Caddy,
+# PostgreSQL, Java, .NET, PHP and the accounts the applications run as) is installed by the
+# "ansible-deploy-server" project of the "examples" group, run from a GitLab pipeline.
+
+# Keep root's key from Hetzner usable (Rocky's stock cloud-init config disables root login).
+disable_root: false
+ssh_pwauth: false
+
+# Rocky's mirrorlist can pick a mirror that serves a few kB/s, which stalls this first boot (and every
+# later dnf run) for tens of minutes. dl.rockylinux.org is fast from Hetzner, so use it directly.
+# bootcmd runs before the package modules; "once" keeps it from repeating on later boots.
+bootcmd:
+  - - cloud-init-per
+    - once
+    - pin-rocky-baseurl
+    - sh
+    - -c
+    - "sed -i -E 's#^mirrorlist=.*[?&]repo=([A-Za-z]+)-[$]releasever[$]rltype$#baseurl=https://dl.rockylinux.org/pub/rocky/$releasever/\\1/$basearch/os/#' /etc/yum.repos.d/rocky*.repo"
 
 package_update: true
 package_upgrade: false
 packages:
+  - python3
   - curl
   - ca-certificates
+  - rsync
+  - tar
+  - sudo
+  - policycoreutils-python-utils # semanage, to allow sshd on the non-standard port
 
-ssh_pwauth: false
-
+# No "default" user on purpose: Rocky's default account is "rocky", which this host does not need.
 users:
-  - default
-  # The account the pipelines log in as. Key-only; added to the docker group by provision.sh.
+  # The account the application pipelines log in as. Key-only, no sudo; Ansible gives it the docker
+  # group and a narrow sudoers rule for the application units.
   - name: deploy
     gecos: Pipeline deploy user
     shell: /bin/bash
     lock_passwd: true
     ssh_authorized_keys:
       - ${deploy_public_key}
+  # The account the Ansible pipeline logs in as. Separate key, full sudo.
+  - name: ansible
+    gecos: Ansible automation
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ${ansible_public_key}
 
 write_files:
   - path: /etc/training/env
@@ -38,11 +70,6 @@ write_files:
     permissions: "0755"
     content: |
       ${indent(6, script_move_sshd)}
-
-  - path: /usr/local/sbin/training-install-docker
-    permissions: "0755"
-    content: |
-      ${indent(6, script_install_docker)}
 
   - path: /usr/local/sbin/training-deploy-provision
     permissions: "0755"

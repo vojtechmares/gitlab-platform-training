@@ -43,7 +43,7 @@ gitlab-runner register --non-interactive \
   --token "${runner_token}" \
   --name "${RUNNER_NAME}" \
   --executor docker \
-  --docker-image alpine:3.22 \
+  --docker-image rockylinux/rockylinux:10 \
   --docker-pull-policy if-not-present \
   --docker-privileged \
   --docker-volumes /certs/client \

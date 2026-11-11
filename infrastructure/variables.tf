@@ -66,7 +66,7 @@ variable "location" {
 }
 
 variable "image" {
-  description = "OS image for all VMs. The cloud-init files are written for and checked against Debian 13 (Podman 5.4, cloud-init 25.1). Other images may work but are untested."
+  description = "OS image of the GitLab and runner VMs. Their cloud-init files are written for and checked against Debian 13 (Podman 5.4, cloud-init 25.1); other images may work but are untested. The deploy host has its own image, deploy_image (Rocky Linux)."
   type        = string
   default     = "debian-13"
 }
@@ -84,13 +84,13 @@ variable "runner_server_type" {
 }
 
 variable "deploy_server_type" {
-  description = "Docker host that pipelines deploy to."
+  description = "The deploy host that pipelines deploy to (Docker, Podman, Caddy, PostgreSQL and the runtimes, installed by the Ansible project of the examples group)."
   type        = string
   default     = "cx23"
 }
 
 variable "enable_deploy_host" {
-  description = "Create the third VM: a plain Docker host used as the deployment target in Day 2."
+  description = "Create the third VM, the deployment target (Rocky Linux; see deploy_image). Its cloud-init only creates the accounts and moves sshd: Docker and everything else come from the Ansible pipeline of the examples group (README: The deploy host and the examples group)."
   type        = bool
   default     = true
 }
@@ -197,6 +197,27 @@ variable "app_cidrs" {
   description = "Networks allowed to open the demo applications (ports 8080-8081) on the deploy host."
   type        = list(string)
   default     = ["0.0.0.0/0", "::/0"]
+}
+
+variable "deploy_image" {
+  description = <<-EOT
+    OS image of the deploy host. The rest of the lab runs Debian (var.image) but the deploy host
+    mirrors a Red Hat family production server, so it is Rocky Linux. cloud-init/deploy.yaml.tftpl
+    is written for Rocky 10 (dnf, sshd.service, SELinux enforcing).
+  EOT
+  type        = string
+  default     = "rocky-10"
+}
+
+variable "examples_subdomain" {
+  description = <<-EOT
+    Label under base_domain for the example applications. With cloudflare_zone set, Terraform creates
+    the wildcard record *.<examples_subdomain>.<base_domain> pointing at the deploy host, and Caddy there
+    gets a Let's Encrypt certificate per host name (for example dotnet-api-staging.examples.<base_domain>).
+    One label only: a wildcard record does not cover a.b.examples.<base_domain>.
+  EOT
+  type        = string
+  default     = "examples"
 }
 
 variable "cloudflare_zone" {

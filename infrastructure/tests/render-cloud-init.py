@@ -29,6 +29,7 @@ FAKES = {
     "random_password.root.result": '"Qv8-kD3_mW7+xN2.rT5@hB9yS4Lp"',
     "random_password.bootstrap_token.result": '"fakeBootstrapTok20ab"',
     "tls_private_key.deploy.public_key_openssh": '"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEKEYFORRENDERINGONLY0000000000000 deploy"',
+    "tls_private_key.ansible.public_key_openssh": '"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEKEYFORRENDERINGONLY1111111111111 ansible"',
 }
 
 

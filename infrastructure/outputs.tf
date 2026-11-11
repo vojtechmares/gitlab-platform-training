@@ -69,6 +69,17 @@ output "deploy_ssh_private_key" {
   sensitive   = true
 }
 
+output "ansible_ssh_private_key" {
+  description = "Private key for the 'ansible' user (full sudo) on the deploy host (CI/CD variable ANSIBLE_SSH_PRIVATE_KEY, type File). terraform output -raw ansible_ssh_private_key"
+  value       = tls_private_key.ansible.private_key_openssh
+  sensitive   = true
+}
+
+output "examples_domain" {
+  description = "Parent domain of the example applications on the deploy host: <app>-<env>.<this value>. Empty without base_domain."
+  value       = local.examples_domain
+}
+
 output "ssh_port" {
   description = "SSH port of the VMs themselves."
   value       = var.ssh_port
