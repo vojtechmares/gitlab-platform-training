@@ -12,6 +12,7 @@
 #   - the deploy server: systemd units, rootless Podman units, PostgreSQL, Caddy, SELinux enforcing, SELinux denials
 #   - the runner's default image
 #   - the Premium features (deployment approvals, merge request approvals, code owners, group templates), when a licence is active
+# The check of the group's Custom project templates setting reads GitLab's database over ssh (read-only); it is skipped without ssh.
 # Exit status 0 when nothing failed. SKIP lines are not failures: they say what could not be checked and why.
 # shellcheck disable=SC2015 # "cond && pass || fail": pass never fails, so the fail branch runs only when cond is false
 set -uo pipefail
@@ -162,10 +163,41 @@ else
   case "${mr_state}" in
     none*) skip "dotnet-vendor-deploy: no open merge request to inspect" ;;
     *not_approved*) pass "dotnet-vendor-deploy: merge request !${mr_state%% *} cannot be merged until the code owner approves" ;;
-    *) fail "dotnet-vendor-deploy: merge request !${mr_state%% *} is '${mr_state#* }' (expected not_approved)" ;;
+    *mergeable*)
+      # mergeable is right once the code owner rule is approved; it is wrong without that approval
+      owner_rule="$(api "projects/$(enc dotnet-vendor-deploy)/merge_requests/${mr_state%% *}/approval_state" \
+        | jq -r '[.rules[] | select(.rule_type == "code_owner")] | if length == 0 then "none" elif all(.approved) then "approved" else "open" end')"
+      if [ "${owner_rule}" = approved ]; then
+        pass "dotnet-vendor-deploy: merge request !${mr_state%% *} is mergeable because its code owner rule is approved"
+      else
+        fail "dotnet-vendor-deploy: merge request !${mr_state%% *} is mergeable but its code owner rule is '${owner_rule}'"
+      fi
+      ;;
+    *) fail "dotnet-vendor-deploy: merge request !${mr_state%% *} is '${mr_state#* }' (expected not_approved or approved and mergeable)" ;;
   esac
-  template="$(api "groups/${GROUP}" | jq -r '.custom_project_templates_group_id // .file_template_project_id // empty')"
-  [ -n "${template}" ] && pass "group ${GROUP}: custom project templates configured (${template})" || fail "group ${GROUP}: no custom project template group"
+  # "Custom project templates" makes the projects of a subgroup selectable as templates: either for this group only (Group >
+  # Settings > General) or for the whole instance (Admin Area > Settings > Templates). It is not the "Templates" repository for
+  # file templates (file_template_project_id). In 19.5 the REST API does not report it (the group field stays null), and
+  # creating a project from a template works without it, so neither the API nor a trial run proves anything. The stored values
+  # are read from GitLab itself (read-only, over ssh to the GitLab VM).
+  wanted="$(api "groups/${GROUP}%2Ftemplates" | jq -r '.id // empty')"
+  gitlab_ip="$(jq -r '.gitlab // empty' <<<"${IPS:-}" 2>/dev/null)"
+  stored=""
+  if [ -n "${gitlab_ip}" ]; then
+    stored="$(ssh -o BatchMode=yes -o ConnectTimeout=10 -p "${SSH_PORT}" "root@${gitlab_ip}" \
+      "podman exec gitlab gitlab-rails runner 'puts [Group.find_by_full_path(%q(${GROUP})).namespace_template_setting&.custom_project_templates_group_id.inspect, ApplicationSetting.current.custom_project_templates_group_id.inspect].join(%q( ))'" 2>/dev/null | tail -n 1)"
+  fi
+  group_level="${stored% *}"
+  instance_level="${stored#* }"
+  if [ -z "${stored}" ]; then
+    skip "group ${GROUP}: cannot read the stored 'Custom project templates' setting (no ssh to the GitLab VM)"
+  elif [ "${group_level}" = "${wanted}" ]; then
+    pass "group ${GROUP}: Custom project templates (group level) is the subgroup ${GROUP}/templates (${wanted})"
+  elif [ "${instance_level}" = "${wanted}" ]; then
+    pass "instance: Custom project templates (Admin Area > Settings > Templates) is the group ${GROUP}/templates (${wanted})"
+  else
+    fail "Custom project templates is not ${GROUP}/templates (${wanted}): group level ${group_level}, instance level ${instance_level}"
+  fi
 fi
 
 printf '\n%d passed, %d failed, %d skipped\n' "${PASS}" "${FAIL}" "${SKIP}"
