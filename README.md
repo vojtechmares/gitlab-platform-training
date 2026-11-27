@@ -32,11 +32,11 @@ Each section links to the official documentation as `[Docs](...)`. The links poi
 | [0](#chapter-0-setup) | Setup | - |
 | [1](#chapter-1-git-fundamentals-part-1) | Git fundamentals, part 1: how Git thinks, first repository, remotes | 1 |
 | [2](#chapter-2-git-fundamentals-part-2) | Git fundamentals, part 2: merge, rebase, undo, recover | 1 |
-| [3](#chapter-3-gitlab-for-users) | GitLab for users: groups, roles, planning, tiers | 1 |
+| [3](#chapter-3-gitlab-for-users) | GitLab for users: groups, roles, planning, tiers, the `glab` command line | 1 |
 | [4](#chapter-4-team-collaboration) | Team collaboration: merge requests, approvals, **CODEOWNERS**, audit evidence, SOC 2 | 1 |
 | [5](#chapter-5-registries-releases-and-security-scanning) | Registries, releases and security scanning | 2 |
 | [6](#chapter-6-cicd-fundamentals) | CI/CD fundamentals | 2 |
-| [7](#chapter-7-ci-in-practice) | CI in practice: rules, reuse, build and deploy | 2 |
+| [7](#chapter-7-ci-in-practice) | CI in practice: rules, reuse, maintained templates, testing pipelines, build and deploy | 2 |
 | [8](#chapter-8-security-in-practice) | Security in practice: secrets, hardening, scanners | 2 |
 | [9](#chapter-9-governance-for-platform-owners) | Governance for platform owners: instance, identity, approvals at scale, reporting | extra |
 | [10](#chapter-10-operating-gitlab-and-the-container-registry) | Operating GitLab and the container registry: backup, restore, upgrade, monitoring, registry | extra |
@@ -104,6 +104,7 @@ What a participant needs. Send this to them a few days ahead.
 - **Windows**: install Git for Windows and use **Git Bash**. The practice scripts do not run in PowerShell or `cmd` (WSL works)
 - **Outbound access to the lab instance** on ports **443** (web) **and 22** (Git over SSH). Many corporate networks block outgoing 22; the Chapter 1 hands-on shows Git over HTTPS with a token as the fallback. Test `ssh -T git@<gitlab-host>` the day before: it should reach GitLab even though it fails to log in
 - **Docker or Podman** is useful for the Chapter 5 hands-on (push an image). Without it, follow that step on the trainer's screen
+- **`glab`**, GitLab's command line client, is optional: no hands-on step needs it. Chapter 3 ("The command line: `glab`") shows what it does and how to install it
 - No account setup: the trainer creates the accounts (`trainee1`, `trainee2`, ... and the personas `alice`, `bob`, `carol`, `dave`)
 
 ```bash
@@ -743,7 +744,7 @@ git add CHANGELOG.md && git revert --continue
 
 ## Chapter 3: GitLab for users
 
-Where Git ends and GitLab begins: the interface, groups and projects, roles, and planning work.
+Where Git ends and GitLab begins: the interface and the `glab` command line, groups and projects, roles, and planning work.
 
 ### What GitLab adds to Git
 
@@ -793,6 +794,46 @@ Left sidebar of a **project** (a Developer sees fewer entries than a Maintainer)
 - **Issues are "work items"** in 19.5: issues, tasks (and epics, 🟣 Premium) share one list
 - **Your work** (top left): your projects, groups, merge requests, **To-Do list**, activity
 - `?` shows all keyboard shortcuts; `.` opens the **Web IDE** on the current file or branch
+
+### The command line: `glab` 🟢 Free
+
+[Docs: GitLab CLI](https://docs.gitlab.com/19.5/cli/) · [Installation](https://gitlab.com/gitlab-org/cli/#installation) · [Releases](https://gitlab.com/gitlab-org/cli/-/releases)
+
+**`glab`** is GitLab's own command line client, an open-source project published by GitLab (MIT licence). It does from the terminal what you otherwise do in the browser many times a day: open a merge request from the branch you are on, watch a pipeline, read a failed job's log, validate `.gitlab-ci.yml` before you push, call the API. It works with GitLab.com, GitLab Dedicated and Self-Managed, officially supports GitLab 16.0 and later, and is available in every tier. It is **optional** here: every hands-on step also works in the web interface.
+
+| System | Install |
+| --- | --- |
+| macOS, Linux, Windows (through WSL) | `brew install glab` (the method GitLab supports officially) |
+| Anything else | A binary from the [releases page](https://gitlab.com/gitlab-org/cli/-/releases), or one of the community-maintained [installation options](https://gitlab.com/gitlab-org/cli/-/blob/main/docs/installation_options.md) (winget, Scoop, a Docker image, Linux packages) |
+
+Sign in once per instance:
+
+```bash
+glab auth login --hostname gitlab.example.com     # asks for a token
+glab auth status --hostname gitlab.example.com    # who am I, and is the token valid?
+```
+
+- Everyday use needs a personal access token with at least the scopes **`api`** and **`write_repository`**. `api` is a broad scope: set an **expiry** and treat the token like a password (Chapter 8)
+- `glab` keeps the token in the operating system keyring when there is one. Type it at the prompt or pipe it to `--stdin`; do not write `--token glpat-...`, which ends up in your shell history. If `GITLAB_TOKEN` is set, it takes precedence over the stored login
+- The browser (OAuth) login with `--web` needs an OAuth application on the instance and its ID in `glab config set client_id <id> --host gitlab.example.com`, so on Self-Managed a token is the usual way
+
+**Which instance does `glab` talk to?** Inside a clone, to the host of that repository. Outside a clone, most commands use `GITLAB_HOST` or the `host` in the configuration and fall back to **gitlab.com**; `glab api` goes to gitlab.com unless you pass `--hostname`. So on Self-Managed, outside a clone: set the default once with `glab config set -g host gitlab.example.com`, name a project with `-R https://gitlab.example.com/group/project`, and always give `glab api` its `--hostname`. A command that quietly goes to gitlab.com instead of your own instance is the classic mistake.
+
+| To do | Command |
+| --- | --- |
+| Clone a project | `glab repo clone group/project` |
+| Open a merge request from the current branch | `glab mr create --fill` (add `--draft` for a draft) |
+| List, check out and merge merge requests | `glab mr list` · `glab mr checkout 123` · `glab mr merge 123` |
+| Watch the pipeline of this branch | `glab ci status --live` |
+| Follow the log of one job | `glab ci trace unit-tests` |
+| Start a pipeline, retry a job | `glab ci run -b main` · `glab ci retry unit-tests` |
+| Validate `.gitlab-ci.yml`, or simulate the pipeline and list its jobs | `glab ci lint` · `glab ci lint --dry-run --include-jobs` |
+| See the merged configuration, includes resolved | `glab ci config compile` |
+| Set a CI/CD variable (the value is read from standard input) | `glab variable set API_TOKEN --masked --protected < token.txt` |
+| Create a release from a tag | `glab release create v1.0.0 --notes "First release"` |
+| Call the API | `glab api projects/:fullpath/releases` |
+
+Most commands act on the project of the current directory and take `-R` (`--repo`) to select another one. `glab api` has no `-R`: its `:fullpath` placeholder is filled from the current directory, and `--hostname` picks the instance. In a CI job `glab` can log in with the job's own token for the commands that support it (`GLAB_ENABLE_CI_AUTOLOGIN=true`), so no stored token is needed.
 
 ### Namespaces
 
@@ -1866,7 +1907,7 @@ Remove the `show-variables` job (you do not want to print variables on `main`) a
 
 ## Chapter 7: CI in practice
 
-Rules and reuse, then build, push and deploy a Docker application. Everything here is 🟢 Free except protected environments, deployment approvals and environment-scoped variables (🟣 Premium).
+Rules and reuse (including maintained templates and testing a pipeline), then build, push and deploy a Docker application. Everything here is 🟢 Free except protected environments, deployment approvals and environment-scoped variables (🟣 Premium).
 
 ### `rules`: should this job exist?
 
@@ -1980,6 +2021,43 @@ Ask of every pipeline you inherit: **what does it include, from where, at which 
 
 > [!NOTE]
 > **For owners and admins.** Shared templates and components are code that runs with every consuming project's credentials. Give them their own group, **protect their tags**, require approvals and code owners on them (Chapter 4), and consider owning the pipeline's mandatory parts centrally with pipeline execution policies (🟠 Ultimate, Chapter 9).
+
+### Maintained templates: to be continuous
+
+[Docs](https://to-be-continuous.gitlab.io/doc/) · [Usage](https://to-be-continuous.gitlab.io/doc/usage/) · [Templates reference](https://to-be-continuous.gitlab.io/doc/ref/) · [Projects](https://gitlab.com/to-be-continuous)
+
+Before you write the pipeline for a common language or tool, look at what already exists. **to be continuous** (tbc) is a collection of GitLab CI templates, one project per tool, each with its own documentation, versions and releases. It is an open-source community project and **not a GitLab product**: it started inside Orange, is still mainly developed and maintained by Orange developers, accepts contributions from anyone and is licensed under the LGPL-3.0. It is a great source of inspiration, and for a standard stack it can (and usually should) replace jobs you would otherwise write and maintain yourself.
+
+| Group | Templates, for example |
+| --- | --- |
+| Build and test | Maven, Gradle, Node.js, Python, Go, PHP, .NET, Angular, Bash (shell code) |
+| Packaging | Docker, Cloud Native Buildpacks, Debian, RPM |
+| Code analysis and security | SonarQube, Gitleaks, Dependency Track, DefectDojo, OSS Review Toolkit |
+| Deploy and run | Kubernetes, Helm, Docker Compose, Ansible, Terraform, AWS, Azure, Google Cloud |
+| Acceptance tests | Cypress, Playwright, Postman, Hurl, k6, Lighthouse |
+
+**As inspiration.** Read the template for your stack before you write yours. They implement the keywords of this chapter consistently: cache and artifacts policies, `interruptible`, JUnit and coverage reports, ephemeral review environments with a cleanup job, `resource_group` on every deployment. Compare with your pipeline and take what is missing.
+
+**As maintained components.** Include them and configure them, instead of keeping copies that nobody updates:
+
+```yaml
+include:
+  # <gitlab-host>/to-be-continuous/<project>/<template>@<version>
+  - component: $CI_SERVER_FQDN/to-be-continuous/maven/gitlab-ci-maven@5.5.0   # check the current version in the reference
+    inputs:
+      build-args: "verify -Pcicd"          # inputs override the defaults of the template
+```
+
+The same templates also work with `include: project` and are then configured with variables (`MAVEN_BUILD_ARGS`). The rules from "Trust in what you include" apply in full, because this is third-party code that runs with your credentials:
+
+1. **Pin the version.** Every release is a Git tag (`5.5.0`); the project also keeps moving alias tags for the latest patch (`5.5`) and the latest minor (`5`). The documentation recommends a fixed version and upgrading when something valuable arrives, and discourages including from the default branch, because a release with breaking changes would break your pipeline. An alias is a moving tag, so pin an exact version and let a tool such as Renovate propose the upgrades
+2. **Run it from your own GitLab.** On Self-Managed, copy the `to-be-continuous` group into your instance: the project provides a copy tool (`gitlab-cp`) and a project that keeps the copy in sync from a scheduled pipeline ([self-managed basics](https://to-be-continuous.gitlab.io/doc/self-managed/basic/)). `$CI_SERVER_FQDN` in the component path then points at your copy, the code is under your review, and you avoid using a GitLab.com component on Self-Managed (🟣 Premium, see above). Do not edit the copy: the sync overwrites it
+3. **Override, do not fork.** Inputs and variables cover most needs. For the rest GitLab merges your job over the included one, and most templates have a hidden base job for changes that affect all their jobs ([Override YAML](https://to-be-continuous.gitlab.io/doc/usage/#override-yaml-advanced-usage))
+4. **Pin your tools too.** Wherever they can, the templates run the `latest` image of a tool. That is deliberate for scanners, which should find new vulnerabilities early, but not for your build, infrastructure-as-code and acceptance-test tools: set those image versions yourself
+5. **Read what it runs.** The [security notes](https://to-be-continuous.gitlab.io/doc/secu/) say it plainly: "When you are executing the job, you are trusting the people building the image and the tools."
+
+> [!NOTE]
+> **For owners and admins.** Including a template does not stop a project from overriding its jobs; the tbc FAQ says so too. A scan that must run is enforced with a policy or a compliance framework, not by a template (Chapter 9).
 
 ### The path of a change
 
@@ -2120,6 +2198,48 @@ A **child** splits a big pipeline (monorepo) or runs YAML generated at runtime. 
 1. **Build > Pipeline editor > Full configuration**: includes and `extends` resolved. The **Visualize** tab shows the graph before running anything
 2. **Lint** (and the CI Lint API): is it valid, and which jobs does it produce for this branch?
 3. `CI_DEBUG_TRACE: "true"` prints every command **and expands every variable, including secrets**. Never leave it on, and clean the log if you used it
+
+#### Testing a pipeline before you push it
+
+[gitlab-ci-test](https://gitlab.com/to-be-continuous/tools/gitlab-ci-test) · [gitlab-ci-local](https://github.com/firecow/gitlab-ci-local)
+
+Lint (the pipeline editor, `glab ci lint`) tells you the YAML is valid and, with a dry run, which jobs a branch would get. It does not tell you that the pipeline **works**, and the usual test of a shared template is a release that every consuming project then feels. **gitlab-ci-test** closes that gap. It is a small tool from the to be continuous project, built on `gitlab-ci-local`, which runs GitLab pipelines on your own machine in Docker. gitlab-ci-test adds **tests**: you describe a pipeline run and assert on the result. Use it on the template and component projects you maintain, and run it before you tag a release.
+
+```bash
+npm install -g gitlab-ci-test@1.0.0      # needs Node.js and Docker; pin the version
+gitlab-ci-test pipeline.test.yml         # run it in the root of the template project
+```
+
+A test is a YAML file, or a JavaScript file when you want more control. The template is stored as `templates/*.yml` and the test project includes it with `include: local: templates/template.yml`:
+
+```yaml
+# pipeline.test.yml
+description: My project pipeline is successful
+project: project-path        # the folder with the test project (its .gitlab-ci.yml)
+asserts:
+  - test: "success"
+---
+KEY: VALUE                   # variables for the template
+```
+
+```javascript
+// gitlab-ci-test and chai are imported globally
+it("My project pipeline is successful", async () => {
+  const jobs = await runPipeline("project-path", {
+    variables: {
+      KEY: "value",
+    },
+  })
+
+  assert.ok(isSuccess(jobs))
+})
+```
+
+The result lists the jobs that ran (`run_jobs`) and, for every job, its `stdout`, `stderr` and `artifacts.exists(path)`, so a test can check that a job ran, what it printed and what it produced.
+
+- **It uses your Docker socket.** The README is blunt: "Using this tool on untrusted pipelines will lead to arbitrary code execution." Test only pipelines you wrote or reviewed, never one you inherited and have not read
+- **It runs on your machine, not on GitLab.** It cannot see what is configured on the instance (protected variables, environments, runners, approvals), so give a test the variables it needs and keep real deployments out of it
+- **It is young.** 1.0.0 from February 2025 is the only release so far: pin it, as you pin everything you install. The pin does not reach `gitlab-ci-local`, which it pulls in as a `^4.57.0` dependency
 
 #### Push or pull deployment?
 
@@ -3130,6 +3250,14 @@ deploy:
 | `variables`, `environment`, `resource_group` | Settings, deployment record, one at a time |
 | `allow_failure`, `retry`, `timeout`, `when: manual` | Failure and timing behaviour |
 | `parallel:matrix`, `trigger` | Many jobs from one; child and multi-project pipelines |
+
+With the optional `glab` command line (Chapter 3):
+
+```bash
+glab mr create --fill         # merge request from the current branch
+glab ci status --live         # watch the pipeline of this branch
+glab ci lint                  # validate .gitlab-ci.yml before you push
+```
 
 Quick actions: `/assign @alice  /reviewer @bob  /label ~bug  /milestone %"v1"  /estimate 2h  /spend 30m  /due tomorrow  /draft  /ready  /close  /merge`. A YAML trap: a plain value containing `: ` becomes a mapping, so quote the line.
 
